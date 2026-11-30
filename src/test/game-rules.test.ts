@@ -269,6 +269,27 @@ describe("Troops, search and tactics", () => {
     expect(tacticTroopCompatible({ ...anyTactic, troop: "騎馬" }, "騎兵")).toBe(true);
     expect(tacticTroopCompatible({ ...anyTactic, troop: "弓兵" }, "騎兵")).toBe(false);
   });
+  it("keeps the fixed general in every explored squad, with slot free or fixed to leader", () => {
+    let seed = 7;
+    const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    const fixed = ALL_GENERALS.find(g => g.name === "柳生宗厳")!;
+    const slots = new Set<number>();
+    for (let i = 0; i < 30; i++) {
+      const q = generateRandomSquad(ALL_GENERALS, ALL_TACTICS, rand, 0, [fixed.id]);
+      expect(q).not.toBeNull();
+      if (!q) break;
+      expect(q.generals).toContain(fixed.id);
+      expect(new Set(q.generals.filter(Boolean)).size).toBe(3);
+      expect(q.generals.reduce((a, id) => a + (ALL_GENERALS.find(g => g.id === id)?.cost ?? 99), 0)).toBeLessThanOrEqual(MAX_COST);
+      slots.add(q.generals.indexOf(fixed.id));
+    }
+    expect(slots.size).toBeGreaterThan(1); // 既定では位置は固定されない
+    for (let i = 0; i < 10; i++) {
+      const q = generateRandomSquad(ALL_GENERALS, ALL_TACTICS, rand, 0, [fixed.id], true);
+      expect(q?.generals[0]).toBe(fixed.id); // 大将に固定したときは常に先頭
+    }
+    expect(generateRandomSquad(ALL_GENERALS, ALL_TACTICS, rand, 0, ["g-存在しない"])).toBeNull();
+  });
   it("provides all-id lists for the owned-by-default holdings initialisation", () => {
     expect(ALL_GENERAL_IDS).toHaveLength(ALL_GENERALS.length);
     expect(new Set(ALL_GENERAL_IDS).size).toBe(ALL_GENERALS.length);

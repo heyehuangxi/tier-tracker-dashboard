@@ -34,12 +34,23 @@ export function allocForGeneral(g: General, rank = 0): number[] {
 /**
  * ランダムな1部隊を生成する。条件: 武将3名（重複なし）・コスト合計 MAX_COST 以下・
  * 伝授戦法6つ（重複なし、対応兵種に合うものを優先）・兵種はランダム。
+ * fixedIds を渡すと、その武将は必ず編成に入る。位置は既定では固定しない（ランダム）。
+ * fixedLeader=true のときは固定武将（1名のみ対応）を大将に固定する。
  * プール不足やコスト超過が続く場合は null を返す。
  */
-export function generateRandomSquad(generals: readonly General[], tactics: readonly Tactic[], rand: () => number = Math.random, rank = 0): Squad | null {
+export function generateRandomSquad(generals: readonly General[], tactics: readonly Tactic[], rand: () => number = Math.random, rank = 0, fixedIds: readonly string[] = [], fixedLeader = false): Squad | null {
   if (generals.length < 3 || tactics.length < 6) return null;
+  const fixed: General[] = [];
+  for (const id of new Set(fixedIds)) {
+    const g = generals.find(x => x.id === id);
+    if (!g) return null;
+    fixed.push(g);
+  }
+  if (fixed.length > 3) return null;
   for (let attempt = 0; attempt < 200; attempt++) {
-    const picked = shuffled(generals, rand).slice(0, 3);
+    const others = shuffled(generals.filter(g => !fixed.includes(g)), rand).slice(0, 3 - fixed.length);
+    if (others.length < 3 - fixed.length) return null;
+    const picked = fixedLeader && fixed.length === 1 ? [fixed[0]!, ...others] : shuffled([...fixed, ...others], rand);
     if (picked.reduce((a, g) => a + g.cost, 0) > MAX_COST) continue;
     const troop = pick(TROOP_TYPES, rand);
     const compatible = shuffled(tactics.filter(t => tacticTroopCompatible(t, troop)), rand);

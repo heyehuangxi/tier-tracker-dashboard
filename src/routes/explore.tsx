@@ -4,6 +4,7 @@ import { CirclePlay, OctagonX, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AppShell, useNotice } from "@/components/tier/app-shell";
 import { GeneralFace } from "@/components/tier/general-face";
+import { SearchSelect } from "@/components/tier/search-select";
 import { ALL_GENERAL_IDS, ALL_TACTIC_IDS, GENERALS, TACTICS, MAX_COST, MAX_SAVED, generalById, normSquad, squadCost, tacticById, type SavedFormation, type Squad } from "@/lib/sengoku-data";
 import { TEMPLATES, TEMPLATE_RANKS, runSimulation, templateToSquad } from "@/lib/simulator";
 import { candidateKey, generateRandomSquad, outcomeScore } from "@/lib/explore";
@@ -18,7 +19,7 @@ export const Route = createFileRoute("/explore")({
     { property: "og:type", content: "website" },
     { name: "twitter:card", content: "summary" },
   ] }),
-  component: () => <AppShell title="AI編成探索" description="武将・戦法を無差別に組み合わせてテンプレ15部隊と連戦させ、強かった編成を探します。"><Explore /></AppShell>,
+  component: () => <AppShell title="AI編成探索" description="武将・戦法を無差別に組み合わせてテンプレ15部隊と連戦させ、強かった編成を探します。武将1名を固定しての探索もできます。"><Explore /></AppShell>,
 });
 
 type Phase = "a" | "b" | "verify";
@@ -45,6 +46,8 @@ function Explore() {
   const [tFilter, setTFilter] = useState<"all" | "s">("all");
   const [selfRank, setSelfRank] = useState(0);
   const [enemyRank, setEnemyRank] = useState(0);
+  const [fixedId, setFixedId] = useState("");
+  const [fixedPos, setFixedPos] = useState<"any" | "leader">("any");
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState("");
   const [results, setResults] = useState<Entry[]>([]);
@@ -55,7 +58,12 @@ function Explore() {
     const tBase = pool === "owned" ? TACTICS.filter(t => ownedT.includes(t.id)) : TACTICS;
     const gPool = gFilter === "r5" ? gBase.filter(g => g.rarity === 5) : gBase;
     const tPool = tFilter === "s" ? tBase.filter(t => t.grade === "S") : tBase;
-    if (gPool.length < 3) return notify("対象の武将が3名未満のため探索できません。プールや絞り込みの条件を緩めるか、所持管理で登録してください。");
+    // 固定武将: プール（所持のみ等）で選べる武将から1名。星5のみ絞り込みの対象外でも必ず編成に入れる
+    const fixedGeneral = fixedId ? generalById.get(fixedId) : undefined;
+    const genPool = fixedGeneral && !gPool.some(g => g.id === fixedGeneral.id) ? [...gPool, fixedGeneral] : gPool;
+    const fixedIds = fixedGeneral ? [fixedGeneral.id] : [];
+    const fixedLeader = fixedPos === "leader";
+    if (genPool.length < 3) return notify("対象の武将が3名未満のため探索できません。プールや絞り込みの条件を緩めるか、所持管理で登録してください。");
     if (tPool.length < 6) return notify("対象の戦法が6つ未満のため探索できません。プールや絞り込みの条件を緩めるか、所持管理で登録してください。");
     cancelRef.current = false;
     setRunning(true); setResults([]);
@@ -85,7 +93,7 @@ function Explore() {
         while (done < count && tries < count * 20) {
           if (cancelRef.current) { setProgress("中断しました"); return; }
           tries++;
-          const q = generateRandomSquad(gPool, tPool, Math.random, selfRank);
+          const q = generateRandomSquad(genPool, tPool, Math.random, selfRank, fixedIds, fixedLeader);
           if (!q) break;
           const key = candidateKey(q);
           if (seen.has(key)) continue;
@@ -100,7 +108,7 @@ function Explore() {
         let tries = 0;
         while (poolSquads.length < count && tries < count * 20) {
           tries++;
-          const q = generateRandomSquad(gPool, tPool, Math.random, selfRank);
+          const q = generateRandomSquad(genPool, tPool, Math.random, selfRank, fixedIds, fixedLeader);
           if (!q) break;
           const key = candidateKey(q);
           if (seen.has(key)) continue;
@@ -144,7 +152,9 @@ function Explore() {
     <section className="panel panel-accent px-5 py-4" aria-label="探索条件">
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-[11px]">
         <div className="flex flex-wrap items-center gap-2"><span className="font-semibold">候補数</span>{[20, 50, 100, 1000, 5000, 10000, 20000, 50000].map(n => <Button key={n} size="sm" variant={chip(count === n)} className="h-7 px-3 text-[11px]" onClick={() => setCount(n)} disabled={running}>{n.toLocaleString("en-US")}件</Button>)}</div>
-        <div className="flex items-center gap-2"><span className="font-semibold">プール</span><Button size="sm" variant={chip(pool === "all")} className="h-7 px-3 text-[11px]" onClick={() => setPool("all")} disabled={running}>全武将・全戦法</Button><Button size="sm" variant={chip(pool === "owned")} className="h-7 px-3 text-[11px]" onClick={() => setPool("owned")} disabled={running}>所持のみ</Button></div>
+        <div className="flex items-center gap-2"><span className="font-semibold">プール</span><Button size="sm" variant={chip(pool === "all")} className="h-7 px-3 text-[11px]" onClick={() => setPool("all")} disabled={running}>全武将・全戦法</Button><Button size="sm" variant={chip(pool === "owned")} className="h-7 px-3 text-[11px]" onClick={() => { setPool("owned"); if (fixedId && !ownedG.includes(fixedId)) setFixedId(""); }} disabled={running}>所持のみ</Button></div>
+        <div className="flex items-center gap-2"><span className="font-semibold">固定武将</span><div className="w-52"><SearchSelect value={fixedId} label="固定武将" placeholder="— 固定しない —" options={(pool === "owned" ? GENERALS.filter(g => ownedG.includes(g.id)) : GENERALS).map(g => ({ value: g.id, label: g.name, name: g.name }))} onChange={setFixedId} /></div></div>
+        {fixedId && <div className="flex items-center gap-2"><span className="font-semibold">固定武将の配置</span><Button size="sm" variant={chip(fixedPos === "any")} className="h-7 px-3 text-[11px]" onClick={() => setFixedPos("any")} disabled={running}>位置はどこでも</Button><Button size="sm" variant={chip(fixedPos === "leader")} className="h-7 px-3 text-[11px]" onClick={() => setFixedPos("leader")} disabled={running}>大将に固定</Button></div>}
         <div className="flex items-center gap-2"><span className="font-semibold">武将</span><Button size="sm" variant={chip(gFilter === "all")} className="h-7 px-3 text-[11px]" onClick={() => setGFilter("all")} disabled={running}>すべて</Button><Button size="sm" variant={chip(gFilter === "r5")} className="h-7 px-3 text-[11px]" onClick={() => setGFilter("r5")} disabled={running}>星5のみ</Button></div>
         <div className="flex items-center gap-2"><span className="font-semibold">戦法</span><Button size="sm" variant={chip(tFilter === "all")} className="h-7 px-3 text-[11px]" onClick={() => setTFilter("all")} disabled={running}>すべて</Button><Button size="sm" variant={chip(tFilter === "s")} className="h-7 px-3 text-[11px]" onClick={() => setTFilter("s")} disabled={running}>Sのみ</Button></div>
         <div className="flex items-center gap-2"><span className="font-semibold">自軍凸数</span>{TEMPLATE_RANKS.map(x => <Button key={x} size="sm" variant={chip(selfRank === x)} className="h-7 px-3 text-[11px]" onClick={() => setSelfRank(x)} disabled={running}>全員{x}凸</Button>)}</div>
@@ -154,7 +164,7 @@ function Explore() {
           : <Button variant="simulation" className="text-xs" onClick={run}><CirclePlay />探索開始</Button>}
       </div>
       <p className="mt-3 text-[11px] leading-5 text-muted-foreground">
-        候補は全探索ではなくランダム抽出です。候補の武将は全員同じ凸数（上で選択）・能力ポイントは各武将の最大ステータスへ全振り、コスト合計は{MAX_COST}以下、戦法は部隊兵種に対応するものを優先して付けます。
+        候補は全探索ではなくランダム抽出です。固定武将を選ぶと、その武将を含む編成だけを探索します（配置は「位置はどこでも」か「大将に固定」を選べます）。候補の武将は全員同じ凸数（上で選択）・能力ポイントは各武将の最大ステータスへ全振り、コスト合計は{MAX_COST}以下、戦法は部隊兵種に対応するものを優先して付けます。
         候補101件以上のときは各{A_PER_MATCH}回で1次ふるい分け→各{B_PER_MATCH}回でふるい分け→上位{VERIFY_TOP}件を各{VERIFY_PER_MATCH}回（勝率測定light相当）で再検証します（1次通過は通常{A_KEEP}件、候補1万件以上では{A_KEEP_LARGE}件）。候補が多いほど時間がかかります（1,000件で数分、5,000件で十数分、1万件で30分前後、5万件では数時間が目安。端末性能によります）。長時間の探索中はこのページを開いたままにしてください。これはシミュレーター上の試算であり、実戦データではありません。
       </p>
       {progress && <p className="mt-2 text-[11px] font-semibold" role="status">{progress}</p>}
